@@ -94,7 +94,7 @@ main { padding: 24px var(--rand) 64px; }
 dialog { border: 0; border-radius: 14px; padding: clamp(22px, 4vw, 36px); width: min(560px, calc(100vw - 32px)); color: inherit; }
 dialog::backdrop { background: rgb(22 24 29 / .6); }
 
-.hinweisband { background: #fdf1d6; padding: 14px var(--rand); }
+.hinweisband { background: var(--gewaehlt); padding: 14px var(--rand); }
 .stand.arbeitet::before { background: var(--blau); animation: puls 1.2s ease-in-out infinite alternate; }
 @keyframes puls { to { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .stand.arbeitet::before { animation: none; } }
