@@ -11,19 +11,37 @@ services:
     volumes:
       - daten:/data
       - www:/srv/www
+      - arbeit:/srv/arbeit
+      - caddy-admin:/run/caddy
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+
+  # Baut und startet Apps und verwaltet Datenbanken. Nur dieser Teil darf Docker bedienen.
+  werk:
+    build: ./app
+    command: ["node", "werk.js"]
+    user: root
+    restart: unless-stopped
+    init: true
+    networks: [default, apps]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - www:/srv/www
+      - arbeit:/srv/arbeit
 
   # Liefert alle Webseiten aus und holt die HTTPS-Zertifikate
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    depends_on: [hq]
+    depends_on: [hq, werk]
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     environment:
       DOMAIN: ${DOMAIN}
+    networks: [default, apps]
     volumes:
+      - caddy-admin:/run/caddy
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - www:/srv/www:ro
       - zertifikate:/data
@@ -32,5 +50,12 @@ services:
 volumes:
   daten:
   www:
+  arbeit:
   zertifikate:
   caddy-config:
+  caddy-admin:
+
+networks:
+  # Hier laufen die Apps und Datenbanken, getrennt von der Zentrale.
+  apps:
+    name: hoebe-apps

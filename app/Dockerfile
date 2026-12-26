@@ -1,7 +1,7 @@
 FROM node:24-alpine
-RUN apk add --no-cache git \
- && mkdir -p /data /srv/www \
- && chown node:node /data /srv/www
+RUN apk add --no-cache git docker-cli docker-cli-buildx \
+ && mkdir -p /data /srv/www /srv/arbeit \
+ && chown node:node /data /srv/www /srv/arbeit
 WORKDIR /app
 COPY . .
 USER node

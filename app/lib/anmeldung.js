@@ -2,10 +2,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { neuesGeheimnis, pruefeCode } from './code.js';
 import { Hinweis } from './fehler.js';
 
 const scrypt = promisify(crypto.scrypt);
-const TAGE_90 = 90 * 24 * 3600 * 1000;
+const SITZUNG = 30 * 24 * 3600 * 1000;
 const SPERRE = 15 * 60 * 1000;
 const VERSUCHE = 10;
 const hash = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -57,8 +58,57 @@ export class Anmeldung {
       throw new Hinweis('Dieser Link gilt nicht mehr. Erstelle auf dem Server mit ./passwort-vergessen.sh einen neuen.', 403);
     }
     await this.setzePasswort(passwort);
+    // Wer am Server einen neuen Link erzeugt, hat vielleicht auch das Handy verloren.
+    this.speicher.daten.code = null;
     fs.rmSync(codeDatei(this.ordner), { force: true });
-    return this.neueSitzung();
+    return this.neueSitzung(ip);
+  }
+
+  get mitCode() {
+    return Boolean(this.speicher.daten.code?.aktiv);
+  }
+
+  async anmelden(passwort, code, ip) {
+    await this.pruefePasswort(passwort, ip);
+    if (this.mitCode) {
+      if (!code) return null;
+      this.pruefeEinmalcode(code, ip);
+    }
+    return this.neueSitzung(ip);
+  }
+
+  pruefeEinmalcode(code, ip) {
+    this.bremse(`code ${ip}`);
+    const c = this.speicher.daten.code;
+    const schritt = c && pruefeCode(c.geheimnis, code, c.zuletzt);
+    if (!schritt) {
+      this.fehlversuch(`code ${ip}`);
+      throw new Hinweis('Der Code stimmt nicht. Nimm den, der gerade am Handy steht.', 403);
+    }
+    this.fehlversuche.delete(`code ${ip}`);
+    c.zuletzt = schritt;
+    this.speicher.sichern();
+  }
+
+  codeVorbereiten() {
+    if (this.mitCode) throw new Hinweis('Der Code vom Handy ist schon eingeschaltet.');
+    this.speicher.daten.code = { geheimnis: neuesGeheimnis(), aktiv: false, zuletzt: 0 };
+    this.speicher.sichern();
+    return this.speicher.daten.code.geheimnis;
+  }
+
+  codeEinschalten(code, ip) {
+    this.pruefeEinmalcode(code, ip);
+    this.speicher.daten.code.aktiv = true;
+    this.speicher.daten.sitzungen = {};
+    return this.neueSitzung(ip);
+  }
+
+  async codeAusschalten(passwort, code, ip) {
+    await this.pruefePasswort(passwort, ip);
+    this.pruefeEinmalcode(code, ip);
+    this.speicher.daten.code = null;
+    this.speicher.sichern();
   }
 
   async setzePasswort(passwort) {
@@ -82,11 +132,14 @@ export class Anmeldung {
     this.fehlversuche.delete(ip);
   }
 
-  neueSitzung() {
+  neueSitzung(ip) {
     const schluessel = crypto.randomBytes(32).toString('base64url');
     const s = this.speicher.daten.sitzungen;
     for (const k of Object.keys(s)) if (s[k] < Date.now()) delete s[k];
-    s[hash(schluessel)] = Date.now() + TAGE_90;
+    const a = this.speicher.daten.anmeldungen;
+    a.unshift({ zeit: new Date().toISOString(), ip });
+    a.splice(10);
+    s[hash(schluessel)] = Date.now() + SITZUNG;
     this.speicher.sichern();
     return schluessel;
   }
