@@ -1,0 +1,36 @@
+name: hoebe-hq
+
+services:
+  # Die Oberfläche unter hq.<domain>
+  hq:
+    build: ./app
+    restart: unless-stopped
+    init: true
+    environment:
+      DOMAIN: ${DOMAIN:?Bitte zuerst installieren.sh ausführen}
+    volumes:
+      - daten:/data
+      - www:/srv/www
+
+  # Liefert alle Webseiten aus und holt die HTTPS-Zertifikate
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [hq]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - www:/srv/www:ro
+      - zertifikate:/data
+      - caddy-config:/config
+
+volumes:
+  daten:
+  www:
+  zertifikate:
+  caddy-config:

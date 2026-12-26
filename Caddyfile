@@ -1,0 +1,52 @@
+{
+	# Zertifikate gibt es nur für Adressen, die in der Zentrale angelegt sind.
+	on_demand_tls {
+		ask http://{$HQ_ADRESSE:hq:3000}/intern/erlaubt
+	}
+}
+
+hq.{$DOMAIN} {
+	tls {
+		on_demand
+	}
+	encode
+	reverse_proxy {$HQ_ADRESSE:hq:3000}
+}
+
+{$DOMAIN}, *.{$DOMAIN} {
+	tls {
+		on_demand
+	}
+	encode
+
+	@www host www.{$DOMAIN}
+	redir @www https://{$DOMAIN}{uri}
+
+	# Pro Adresse gibt es einen Verweis live/<adresse> auf die aktuelle Version.
+	root * {$WWW:/srv/www}/live/{host}
+
+	# Versteckte Dateien wie .env nie ausliefern
+	@versteckt {
+		path */.*
+		not path /.well-known/*
+	}
+	error @versteckt 404
+
+	header Cache-Control "public, max-age=0, must-revalidate"
+	try_files {path} {path}/ {path}.html
+	file_server
+
+	handle_errors {
+		@eigene404 file /404.html
+		handle @eigene404 {
+			rewrite * /404.html
+			file_server {
+				status {err.status_code}
+			}
+		}
+		handle {
+			header Content-Type "text/html; charset=utf-8"
+			respond "<!doctype html><html lang=de><meta charset=utf-8><meta name=viewport content='width=device-width'><title>Nicht gefunden</title><body style='font:20px/1.5 system-ui;margin:15vh auto;max-width:32em;padding:0 20px'><h1>Hier ist nichts.</h1><p>Diese Seite gibt es nicht oder sie ist gerade offline.</p>" {err.status_code}
+		}
+	}
+}
