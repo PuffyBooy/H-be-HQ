@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const LEER = { passwort: null, sitzungen: {}, github: { name: '', token: '' }, startseite: null, seiten: [] };
+const LEER = { passwort: null, code: null, sitzungen: {}, anmeldungen: [], github: { name: '', token: '' }, startseite: null, seiten: [], datenbanken: [], hauptPasswoerter: {} };
 
 // Der gesamte Zustand liegt in einer JSON-Datei. Für ein paar hundert Seiten reicht das leicht.
 export class Speicher {

@@ -56,13 +56,16 @@ if [ ! -f .env ]; then
 fi
 . ./.env
 
+SPEICHER="$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)"
+[ "$SPEICHER" -ge 1800 ] || echo "Hinweis: Dieser Server hat nur $SPEICHER MB Arbeitsspeicher. Für Webseiten reicht das, für Apps und Datenbanken sind 4 GB besser."
+
 sag "Die Zentrale wird gestartet …"
 docker compose up -d --build --remove-orphans
 # Das Caddyfile wird nur beim Start gelesen, nach einer Aktualisierung also neu laden.
-docker compose restart caddy >/dev/null
+docker compose restart caddy hq >/dev/null
 
-# Diese Datei entsteht, sobald das Passwort gesetzt ist. Vorher fehlt noch die Einrichtung.
-if docker compose exec -T hq test -f /data/zustand.json; then
+# Solange kein Passwort gesetzt ist, fehlt noch die Einrichtung.
+if docker compose exec -T hq grep -qs '"salz"' /data/zustand.json; then
   sag "Fertig. Deine Zentrale: https://hq.$DOMAIN"
   exit 0
 fi

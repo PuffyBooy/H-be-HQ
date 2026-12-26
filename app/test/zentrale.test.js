@@ -19,6 +19,16 @@ const githubApi = http.createServer((req, res) => {
   res.end(JSON.stringify(da ? [{ full_name: 'vater/platten', name: 'platten', pushed_at: '2026-12-01T10:00:00Z', private: false }] : {}));
 });
 
+// Merkt sich nur, was das Werk tun sollte. Mit echtem Docker prüft das der große Testlauf.
+const auftraege = [];
+let werkFehler = null;
+async function werk(aktion, daten) {
+  auftraege.push([aktion, daten]);
+  if (werkFehler?.aktion === aktion) throw werkFehler.fehler;
+  return '';
+}
+const ruhe = async (seiten) => { while (seiten.laufend.size) await new Promise((ok) => setTimeout(ok, 10)); };
+
 let basis, zentrale, neuerStartcode, dateien, alsAdresse, cookie = '';
 
 function git(repo, ...args) {
@@ -74,7 +84,7 @@ before(async () => {
   ({ neuerStartcode } = await import('../lib/anmeldung.js'));
   dateien = await import('../lib/dateien.js');
   ({ alsAdresse } = await import('../lib/seiten.js'));
-  zentrale = erstelleServer({ domain: 'höbe.at', daten, www });
+  zentrale = erstelleServer({ domain: 'höbe.at', daten, www, arbeit: path.join(tmp, 'arbeit'), werk });
   await new Promise((ok) => zentrale.server.listen(0, '127.0.0.1', ok));
   basis = `http://127.0.0.1:${zentrale.server.address().port}`;
 });
@@ -139,9 +149,9 @@ test('Lebenslauf einer Seite von GitHub', async () => {
   assert.equal((await api('POST', `seiten/${s.id}/zurueckholen`, { version: alt })).status, 200);
   await zentrale.seiten.nachsehen();
   assert.equal(live(host), 'eins');
-  assert.equal((await api('POST', `seiten/${s.id}/aktualisieren`, {})).daten.neu, true);
+  assert.equal((await api('POST', `seiten/${s.id}/aktualisieren`, {})).daten.ergebnis, 'neu');
   assert.equal(live(host), 'zwei');
-  assert.equal((await api('POST', `seiten/${s.id}/aktualisieren`, {})).daten.neu, false);
+  assert.equal((await api('POST', `seiten/${s.id}/aktualisieren`, {})).daten.ergebnis, 'aktuell');
 
   // Eine kaputte Änderung lässt die alte Version online
   fs.rmSync(path.join(repos, 'platten.git', 'index.html'));
@@ -217,4 +227,106 @@ test('Zu viele falsche Passwörter sperren', async () => {
   assert.equal(antworten[0], 403);
   assert.equal(antworten.at(-1), 429);
   assert.equal((await api('POST', 'anmelden', { passwort: 'langes passwort' }, { 'x-forwarded-for': '203.0.113.8' })).status, 200);
+});
+
+test('Code vom Handy', async () => {
+  const { codeFuer, jetzigerSchritt } = await import('../lib/code.js');
+  // Prüfwert aus RFC 6238 (Geheimnis "12345678901234567890", Zeit 59 s)
+  assert.equal(codeFuer('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 1), '287082');
+
+  const { geheimnis } = (await api('POST', 'einstellungen/code-start', {})).daten;
+  assert.equal((await api('POST', 'einstellungen/code-an', { code: '000000' })).status, 403);
+  const code = codeFuer(geheimnis, jetzigerSchritt());
+  assert.equal((await api('POST', 'einstellungen/code-an', { code })).status, 200);
+
+  const ip = { 'x-forwarded-for': '203.0.113.7' };
+  const passwort = 'langes passwort';
+  cookie = '';
+  assert.deepEqual((await api('POST', 'anmelden', { passwort }, ip)).daten, { codeNoetig: true });
+  assert.equal((await api('GET', 'seiten')).status, 401);
+  assert.equal((await api('POST', 'anmelden', { passwort, code }, ip)).status, 403, 'ein Code gilt nur einmal');
+  assert.equal((await api('POST', 'anmelden', { passwort, code: codeFuer(geheimnis, jetzigerSchritt() + 1) }, ip)).status, 200);
+  assert.equal((await api('GET', 'einstellungen')).daten.anmeldungen[0].ip, '203.0.113.7');
+  cookie = '';
+  for (let i = 0; i < 11; i++) await api('POST', 'anmelden', { passwort, code: '000000' }, ip);
+  assert.equal((await api('POST', 'anmelden', { passwort, code: '000000' }, ip)).status, 429);
+
+  assert.equal((await api('POST', 'start', { code: neuerStartcode(daten), passwort })).status, 200);
+  assert.equal((await api('GET', 'einstellungen')).daten.code, false, 'der Startlink hilft auch bei verlorenem Handy');
+});
+
+test('Projekte werden erkannt', async () => {
+  const { erkenne, dockerfile, gueltigerBau } = await import('../lib/bauplan.js');
+  const mit = (inhalt) => {
+    const o = fs.mkdtempSync(path.join(tmp, 'p-'));
+    for (const [n, w] of Object.entries(inhalt)) {
+      fs.mkdirSync(path.dirname(path.join(o, n)), { recursive: true });
+      fs.writeFileSync(path.join(o, n), typeof w === 'string' ? w : JSON.stringify(w));
+    }
+    return erkenne(o);
+  };
+  assert.equal(mit({ 'index.html': '' }).bau.art, 'statisch');
+  const vite = mit({ 'ordner/package.json': { scripts: { build: 'vite build' }, devDependencies: { vite: '7' } }, 'ordner/index.html': '' });
+  assert.deepEqual([vite.bau.art, vite.bau.bauen, vite.bau.ordner], ['gebaut', 'npm run build', 'dist']);
+  const express = mit({ 'package.json': { scripts: { start: 'node x.js' }, dependencies: { express: '5', pg: '8' }, engines: { node: '>=20' } }, 'package-lock.json': '{}', '.env.example': 'DATABASE_URL=\nMAIL_KEY="abc"\nPORT=1' });
+  assert.deepEqual([express.bau.art, express.bau.start, express.bau.version, express.bau.installieren, express.datenbank], ['node', 'npm start', '20', 'npm ci', 'postgres']);
+  assert.deepEqual(express.variablen, { MAIL_KEY: 'abc' });
+  const next = mit({ 'package.json': { scripts: { build: 'next build', start: 'next start' }, dependencies: { next: '16' } } });
+  assert.equal(next.bau.art, 'node');
+  const php = mit({ 'index.php': '<?php new mysqli();', 'uploads/x': '' });
+  assert.deepEqual([php.bau.art, php.datenbank, php.bau.behalten], ['php', 'mariadb', ['uploads']]);
+  assert.equal(mit({ 'app.py': '', 'requirements.txt': 'flask' }).bau.start, 'gunicorn app:app -b 0.0.0.0:$PORT');
+  assert.equal(mit({ Dockerfile: 'FROM x\nEXPOSE 8123' }).bau.port, 8123);
+  assert.throws(() => mit({ 'liesmich.txt': '' }), /HTML-Datei/);
+
+  assert.match(dockerfile(gueltigerBau(express.bau)), /^CMD \["sh","-c","npm start"\]$/m);
+  assert.throws(() => gueltigerBau({ ...express.bau, start: 'a\nRUN b' }), /eine Zeile/);
+  assert.throws(() => gueltigerBau({ ...express.bau, behalten: ['../x'] }), /kein gültiger Ordner/);
+  assert.throws(() => gueltigerBau({ ...express.bau, version: '24 AS x' }), /Version/);
+});
+
+test('Lebenslauf einer App mit Datenbank', async () => {
+  const db = (await api('POST', 'datenbanken', { name: 'platten', art: 'supabase' })).daten;
+  await new Promise((ok) => setTimeout(ok, 20));
+  assert.equal((await api('GET', `datenbanken/${db.id}`)).daten.bereit, true);
+  assert.equal(zentrale.seiten.erlaubt('db-platten.xn--hbe-sna.at'), true);
+  assert.equal((await api('POST', 'datenbanken', { name: 'postgres', art: 'postgres' })).status, 400);
+  assert.equal((await api('POST', 'datenbanken', { name: "x'; drop", art: 'postgres' })).status, 400);
+
+  pushe('laden', { 'package.json': JSON.stringify({ scripts: { start: 'node s.js' } }), 's.js': "createClient('https://abcdefghijklmnopqrst.supabase.co', 'sb_publishable_abc')" });
+  const v = (await api('POST', 'pruefen', { repo: 'vater/laden' })).daten;
+  assert.deepEqual([v.bau.art, v.datenbank], ['node', 'supabase']);
+
+  auftraege.length = 0;
+  const s = (await api('POST', 'seiten', { sub: 'laden', repo: 'vater/laden', bau: v.bau, datenbank: db.id, variablen: { MAIL: 'x' } })).daten;
+  assert.equal(s.aktuell, null);
+  assert.equal((await api('DELETE', `seiten/${s.id}`)).status, 409, 'während des Bauens gesperrt');
+  await ruhe(zentrale.seiten);
+  const start = auftraege.find(([a]) => a === 'starte')[1];
+  assert.equal(start.env.MAIL, 'x');
+  assert.equal(start.env.SUPABASE_URL, 'https://db-platten.xn--hbe-sna.at');
+  assert.match(fs.readFileSync(path.join(www, 'caddy', 'apps.caddy'), 'utf8'), new RegExp(`host laden.xn--hbe-sna.at\nhandle @app_${s.id} {\n\treverse_proxy hoebe-app-${s.id}-${start.version}:3000`));
+
+  // Scheitert der Start einer neuen Version, bleibt die alte eingestellt
+  pushe('laden', { 's.js': 'kaputt' });
+  const { Hinweis } = await import('../lib/fehler.js');
+  werkFehler = { aktion: 'starte', fehler: new Hinweis('startet nicht') };
+  await zentrale.seiten.nachsehen();
+  werkFehler = null;
+  const nachher = (await api('GET', `seiten/${s.id}`)).daten;
+  assert.deepEqual([nachher.aktuell, nachher.fehler, nachher.versionen.length], [start.version, 'startet nicht', 1]);
+
+  assert.equal((await api('DELETE', `datenbanken/${db.id}`)).status, 409, 'wird noch benutzt');
+  assert.equal((await api('DELETE', `seiten/${s.id}`)).status, 200);
+  assert.equal((await api('DELETE', `datenbanken/${db.id}`)).status, 200);
+  assert.equal(fs.readFileSync(path.join(www, 'caddy', 'apps.caddy'), 'utf8'), '');
+});
+
+test('Supabase-Zugang wird ersetzt', async () => {
+  const { supabaseErsetzen, schluesselFuer } = await import('../lib/supabase.js');
+  const o = fs.mkdtempSync(path.join(tmp, 's-'));
+  const alt = schluesselFuer('anon', 'alt'), fremd = 'eyJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJhbmRlcnMifQ.abc';
+  fs.writeFileSync(path.join(o, 'index.html'), `createClient("https://abcdefghijklmnopqrst.supabase.co","${alt}") ${fremd}`);
+  supabaseErsetzen(o, { url: 'https://db-x.at', anon: 'NEU', service: 'S' });
+  assert.equal(fs.readFileSync(path.join(o, 'index.html'), 'utf8'), `createClient("https://db-x.at","NEU") ${fremd}`);
 });

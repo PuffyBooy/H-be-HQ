@@ -69,7 +69,8 @@ const liste = (o) => fs.readdirSync(o, { withFileTypes: true });
 const hatIndex = (o) => fs.existsSync(path.join(o, 'index.html'));
 
 // Findet den Ordner mit der Startseite und gibt ihn relativ zu "ordner" zurück.
-export function findeStartordner(ordner) {
+// Mit "nurSchauen" bleibt der Ordner dabei unverändert.
+export function findeStartordner(ordner, nurSchauen = false) {
   const netlify = path.join(ordner, 'netlify.toml');
   if (fs.existsSync(netlify)) {
     const wunsch = /^\s*publish\s*=\s*["']([^"']+)["']/m.exec(fs.readFileSync(netlify, 'utf8'))?.[1];
@@ -90,7 +91,7 @@ export function findeStartordner(ordner) {
   if (gebaut) {
     for (const o of ['dist', 'build', 'out']) if (hatIndex(path.join(ordner, o))) return o;
   }
-  const bauHinweis = () => new Hinweis('Dieses Projekt muss erst gebaut werden (zum Beispiel React oder Vite). Lade stattdessen den fertigen Ordner hoch, meistens heißt er „dist“.');
+  const bauHinweis = () => new Hinweis('Dieses Projekt muss erst gebaut werden (zum Beispiel React oder Vite). Wähle beim Bauplan „Webseite, die erst gebaut wird“.');
 
   if (hatIndex(ordner)) {
     if (gebaut && /src=["']\/?src\//.test(fs.readFileSync(path.join(ordner, 'index.html'), 'utf8'))) throw bauHinweis();
@@ -100,7 +101,7 @@ export function findeStartordner(ordner) {
   const html = liste(ordner).filter((e) => e.isFile() && /\.html?$/i.test(e.name)).map((e) => e.name);
   const start = html.find((n) => /^index\.html?$/i.test(n)) ?? (html.length === 1 ? html[0] : null);
   if (start) {
-    fs.copyFileSync(path.join(ordner, start), path.join(ordner, 'index.html'));
+    if (!nurSchauen) fs.copyFileSync(path.join(ordner, start), path.join(ordner, 'index.html'));
     return '.';
   }
 
@@ -109,7 +110,7 @@ export function findeStartordner(ordner) {
   }
   // Ein einziger Unterordner, wie er beim Einpacken als ZIP oft entsteht
   const unter = liste(ordner).filter((e) => e.isDirectory() && !e.name.startsWith('.'));
-  if (!html.length && unter.length === 1) return path.join(unter[0].name, findeStartordner(path.join(ordner, unter[0].name)));
+  if (!html.length && unter.length === 1) return path.join(unter[0].name, findeStartordner(path.join(ordner, unter[0].name), nurSchauen));
 
   if (gebaut) throw bauHinweis();
   throw new Hinweis(html.length
